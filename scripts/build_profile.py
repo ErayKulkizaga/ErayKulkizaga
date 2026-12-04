@@ -195,7 +195,8 @@ def render_svg(art: list[str], stats: dict[str, str], theme: str) -> str:
             body = info_line(item[0], item[1].format(**stats), t)
         parts.append(f'<tspan x="{info_x}" dy="{LINE_H}">{body}</tspan>')
     parts.append("</text></svg>")
-    return "\n".join(parts) + "\n"
+    # no newlines between tspans: with white-space: pre, Firefox renders them as extra line breaks
+    return "".join(parts) + "\n"
 
 
 def main() -> int:

@@ -25,3 +25,9 @@ def test_svg_is_valid_xml_and_escapes():
     root = ET.fromstring(svg)
     assert root.tag.endswith("svg")
     assert "&lt;&amp;&gt;" in svg
+
+
+def test_no_newlines_inside_text_elements():
+    stats = {"repos": "1", "contributions": "3", "prs": "5 (4 merged)", "loc": "10 (12++, 2--)"}
+    svg = bp.render_svg(["ab", "cd"], stats, "light")
+    assert svg.count("\n") == 1  # only the trailing newline
