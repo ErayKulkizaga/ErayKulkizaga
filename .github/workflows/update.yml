@@ -8,6 +8,10 @@ on:
     branches: [main]
     paths: ["scripts/**", "assets/**"]
 
+concurrency:
+  group: profile-card  # two runs pushing at once collide on main
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
