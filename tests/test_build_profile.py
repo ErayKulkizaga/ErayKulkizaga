@@ -20,7 +20,7 @@ def test_ascii_maps_dark_to_dense_and_trims(tmp_path):
 
 
 def test_svg_is_valid_xml_and_escapes():
-    stats = {"repos": "1", "contributions": "3", "followers": "4"}
+    stats = {"repos": "1", "contributions": "3", "prs": "5 (4 merged)", "loc": "10 (12++, 2--)"}
     svg = bp.render_svg(["<&>"], stats, "dark")
     root = ET.fromstring(svg)
     assert root.tag.endswith("svg")

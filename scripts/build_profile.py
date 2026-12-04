@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
@@ -52,7 +53,8 @@ INFO: list[tuple[str, str] | str | None] = [
     "GitHub Stats",
     ("Repos", "{repos}"),
     ("Contributions", "{contributions}"),
-    ("Followers", "{followers}"),
+    ("Pull Requests", "{prs}"),
+    ("Lines of Code", "{loc}"),
 ]
 
 
@@ -75,46 +77,80 @@ def image_to_ascii(path: Path, cols: int = ASCII_COLS) -> list[str]:
     return out
 
 
-QUERY = """query($login:String!,$from:DateTime!,$to:DateTime!){user(login:$login){
-followers{totalCount}
-repositories(ownerAffiliations:OWNER,privacy:PUBLIC,first:100){totalCount}
+YEAR_QUERY = """query($login:String!,$from:DateTime!,$to:DateTime!){user(login:$login){
 contributionsCollection(from:$from,to:$to){contributionCalendar{totalContributions}}}}"""
 
+# Public data only, so local (gh) and CI (GITHUB_TOKEN) runs report the same numbers.
+STATIC_QUERY = """query($login:String!,$prs:String!,$merged:String!){
+user(login:$login){
+  repositories(ownerAffiliations:OWNER,privacy:PUBLIC,first:100){totalCount nodes{nameWithOwner}}
+  repositoriesContributedTo(includeUserRepositories:true,privacy:PUBLIC,contributionTypes:[COMMIT,PULL_REQUEST],first:100){
+    nodes{nameWithOwner}}}
+prs:search(query:$prs,type:ISSUE,first:1){issueCount}
+merged:search(query:$merged,type:ISSUE,first:1){issueCount}}"""
 
-def graphql(variables: dict[str, str]) -> dict:
+
+def api(path: str, payload: dict | None = None) -> object:
+    """GET a REST path, or POST a GraphQL payload when given; returns parsed JSON."""
     token = os.environ.get("GITHUB_TOKEN")
     if token:
         req = urllib.request.Request(
-            "https://api.github.com/graphql",
-            data=json.dumps({"query": QUERY, "variables": variables}).encode(),
+            f"https://api.github.com/{path}",
+            data=json.dumps(payload).encode() if payload else None,
             headers={"Authorization": f"bearer {token}", "Content-Type": "application/json"},
         )
         with urllib.request.urlopen(req, timeout=30) as resp:
-            data = json.load(resp)
+            body = resp.read()
     else:
-        args = ["gh", "api", "graphql", "-f", f"query={QUERY}"]
-        for k, v in variables.items():
-            args += ["-F", f"{k}={v}"]
-        data = json.loads(subprocess.run(args, check=True, capture_output=True, text=True).stdout)
+        args = ["gh", "api", path]
+        if payload:
+            args += ["-f", f"query={payload['query']}"]
+            for k, v in payload["variables"].items():
+                args += ["-F", f"{k}={v}"]
+        body = subprocess.run(args, check=True, capture_output=True).stdout
+    return json.loads(body) if body.strip() else {}
+
+
+def graphql(query: str, variables: dict[str, str]) -> dict:
+    data = api("graphql", {"query": query, "variables": variables})
+    assert isinstance(data, dict)
     if data.get("errors"):
         raise RuntimeError(data["errors"])
-    return data["data"]["user"]
+    return data["data"]
+
+
+def lines_changed(repo: str) -> tuple[int, int]:
+    """Lines added/deleted by LOGIN in repo (all file types), from GitHub's contributor stats."""
+    for _ in range(10):
+        stats = api(f"repos/{repo}/stats/contributors")
+        if isinstance(stats, list):  # GitHub answers 202 with an empty body while it computes
+            weeks = [w for c in stats if (c.get("author") or {}).get("login") == LOGIN for w in c["weeks"]]
+            return sum(w["a"] for w in weeks), sum(w["d"] for w in weeks)
+        time.sleep(5)
+    raise RuntimeError(f"contributor stats not ready for {repo}")
 
 
 def fetch_stats() -> dict[str, str]:
     now = datetime.now(UTC)
     contributions = 0  # same total as the public contribution graph
-    user: dict = {}
     for year in range(2025, now.year + 1):  # account created 2025; API caps each window at one year
         start = datetime(year, 1, 1, tzinfo=UTC)
         end = min(datetime(year + 1, 1, 1, tzinfo=UTC), now)
-        user = graphql({"login": LOGIN, "from": start.isoformat(), "to": end.isoformat()})
+        user = graphql(YEAR_QUERY, {"login": LOGIN, "from": start.isoformat(), "to": end.isoformat()})["user"]
         contributions += user["contributionsCollection"]["contributionCalendar"]["totalContributions"]
-    repos = user["repositories"]
+    base = f"author:{LOGIN} is:pr is:public"
+    data = graphql(STATIC_QUERY, {"login": LOGIN, "prs": base, "merged": base + " is:merged"})
+    user = data["user"]
+    repos = {n["nameWithOwner"] for n in user["repositories"]["nodes"] + user["repositoriesContributedTo"]["nodes"]}
+    added = deleted = 0
+    for repo in sorted(repos):
+        a, d = lines_changed(repo)
+        added, deleted = added + a, deleted + d
     return {
-        "repos": f"{repos['totalCount']:,}",
+        "repos": f"{user['repositories']['totalCount']:,}",
         "contributions": f"{contributions:,}",
-        "followers": f"{user['followers']['totalCount']:,}",
+        "prs": f"{data['prs']['issueCount']:,} ({data['merged']['issueCount']:,} merged)",
+        "loc": f"{added - deleted:,} ({added:,}++, {deleted:,}--)",
     }
 
 
