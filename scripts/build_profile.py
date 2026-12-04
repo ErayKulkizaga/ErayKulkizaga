@@ -21,7 +21,7 @@ from PIL import Image, ImageOps
 ROOT = Path(__file__).resolve().parent.parent
 LOGIN = "ErayKulkizaga"
 RAMP = " .:-=+*#%@"  # light -> dense
-ASCII_COLS = 46
+ASCII_COLS = 40
 INFO_WIDTH = 60  # characters per info line
 CHAR_W, LINE_H, FONT = 9.6, 20, 16
 
@@ -42,11 +42,6 @@ INFO: list[tuple[str, str] | str | None] = [
     ("Languages.Programming", "Python, SQL, TypeScript"),
     ("Languages.Real", "Turkish, English"),
     ("Stack", "FastAPI, PostgreSQL, LangGraph, LightGBM"),
-    "Projects",
-    ("SignTurk", "Turkish Sign Language translator"),
-    ("CottonLensAI", "USDA cotton forecast research"),
-    ("QueryPilot", "Evidence-first PostgreSQL assistant"),
-    ("TriageLedger", "Ledger, fraud/AML and LLM copilot"),
     "Contact",
     ("Website", "eraykulkizaga.com"),
     ("LinkedIn", "in/eraykulkizaga"),
@@ -188,7 +183,7 @@ def render_svg(art: list[str], stats: dict[str, str], theme: str) -> str:
     parts.append(f'</text><text x="{info_x}" y="30" fill="{t["text"]}">')
     for i, item in enumerate(INFO):
         if item is None:
-            body = ""
+            body = " "  # an empty tspan would drop its dy and swallow the blank line
         elif isinstance(item, str):
             body = header_line(item, t) if i else f'<tspan fill="{t["key"]}">{escape(item)}</tspan>'
         else:
